@@ -66,6 +66,12 @@ class FormState:
     central_modifier: str = "auto"
     blocks_as: str = "infill"      # how the region modifiers make their layers
     block_wall_loops: str = "1"
+    # denser layers under the top block (and over the bottom one): the lines of the first
+    # block layer must not span the wide gaps of a low density
+    transition_layers: str = "0"
+    transition_density: str = "60"
+    transition_pattern: str = ""   # empty: the pattern of the middle
+    transition_bottom_layers: str = "0"
     extra_settings: str = ""       # one KEY=VALUE per line
     # advanced
     step_tolerance: str = "0.05"
@@ -193,6 +199,16 @@ class FormState:
             if self.blocks_as not in BLOCK_STYLES:
                 err.append(f"Blocks as: \"{self.blocks_as}\" is not valid")
             number("Walls of the blocks", self.block_wall_loops, 1, integer=True)
+            tl = number("Transition layers (top)", self.transition_layers, 0, integer=True)
+            tb = number("Transition layers (bottom)", self.transition_bottom_layers, 0,
+                        integer=True)
+            if (tl or 0) > 0 or (tb or 0) > 0:
+                number("Transition density", self.transition_density, 0, 100, lo_open=True)
+                if self.transition_pattern.strip():
+                    try:
+                        pattern_key(self.transition_pattern)
+                    except ValueError as exc:
+                        err.append(f"Transition pattern: {exc}")
         if self.export_3mf:
             for ln in self.extra_setting_lines():
                 if "=" not in ln or not ln.split("=", 1)[0].strip():
@@ -255,6 +271,16 @@ class FormState:
                     argv += ["--blocks-as", self.blocks_as]
                 if t(self.block_wall_loops) != "1":
                     argv += ["--block-wall-loops", t(self.block_wall_loops)]
+                tl, tb = t(self.transition_layers), t(self.transition_bottom_layers)
+                if float(tl) > 0 or float(tb) > 0:
+                    if float(tl) > 0:
+                        argv += ["--transition-layers", tl]
+                    if float(tb) > 0:
+                        argv += ["--transition-bottom-layers", tb]
+                    if t(self.transition_density) != "60":
+                        argv += ["--transition-density", t(self.transition_density)]
+                    if self.transition_pattern.strip():
+                        argv += ["--transition-pattern", self.transition_pattern.strip()]
             if self.set_infill:
                 argv += ["--infill-density", t(self.density), "--infill-pattern", self.pattern]
             else:

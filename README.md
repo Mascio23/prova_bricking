@@ -157,6 +157,10 @@ python section_infill.py specimen.step --out-dir ./output          # STEP (needs
 | `--blocks-as infill\|shells` | `infill` | how the region modifiers make their layers: `infill` = autonomous zones (1 wall, no top/bottom shell, 100 % rectilinear in the region's direction); `shells` = solid layers made by the shell logic (see below) |
 | `--block-wall-loops N` | 1 | walls around each zone of the blocks (`--blocks-as infill`); `--wall-loops` / the template apply to the middle only |
 | `--central-modifier auto\|yes\|no` | `auto` | the modifier of the middle: `auto` writes it only for a plain extrusion (no steps or pockets inside) |
+| `--transition-layers N` | 0 | N denser layers right **under** the top block, so that its first layer does not span the wide gaps of a low density (see "Low densities: transition layers"); needs `--bottom-layers` / `--top-layers` |
+| `--transition-density PCT` | 60 | sparse infill density of the transition layers |
+| `--transition-pattern NAME` | the middle's | pattern of the transition layers |
+| `--transition-bottom-layers M` | 0 | M layers with the same density right **over** the bottom block (symmetry in thickness) |
 | `--wall-loops N` | template's | number of walls of the specimen, written into the `.3mf` as an **object** setting (same for the part and all the modifiers); needs `--export-3mf` |
 | `--3mf-setting KEY=VALUE` | | additional override for every modifier in the `.3mf`, repeatable |
 | `--no-stl`, `--no-png` | | do not write the STLs / the PNGs |
@@ -502,6 +506,53 @@ Things to know:
   The bottom has no bridge (it rests on the plate). It is probably a second-order effect
   for warping (which starts near the bed), but that is a hypothesis, not a measurement.
 - One volume per region (two blocks) keeps the number of modifiers at "regions + 1".
+
+#### Low densities: transition layers
+
+With a sparse infill the lines of the first layer of a block (100 % infill) are printed over
+the **gaps** of the grid below, with no bridge flow or speed. The gap between two lines of one
+direction is `multiline × spacing / density − line width`: `multiline` is 2 for Grid and 1 for
+the single-direction patterns, `spacing = width − height × (1 − π/4)` (0.407 mm for a 0.45 mm line
+at 0.2 mm). Both formulas are in the Bambu Studio source (`FillRectilinear::
+fill_surface_by_multilines`, `Flow::rounded_rectangle_extrusion_spacing`) and agree with two
+G-codes (60 % grid: 1.36 mm, measured; 20 % grid: 4.07 mm):
+
+| density of the middle | 15 % | 20 % | 30 % | 40 % | 60 % |
+|---|---|---|---|---|---|
+| lines every … mm (Grid) | 5.4 | 4.1 | 2.7 | 2.0 | 1.4 |
+| gap between lines … mm | 5.0 | 3.6 | 2.3 | 1.6 | 0.9 |
+
+At 20 % the 3.6 mm gap is too wide and the first block layer can sag. A rule of thumb (not
+verified) is to keep the gap around 2 mm or less. Instead of raising the density of the whole
+middle (a variable of the DOE), the transition layers raise it only where it is needed:
+
+```bash
+python section_infill.py part.stl --out-dir output --export-3mf --template-3mf template.3mf \
+    --bottom-layers 2 --top-layers 2 --infill-density 20 --infill-pattern grid \
+    --transition-layers 3 --transition-density 60
+```
+
+- One more modifier (`<prefix>_modifier_transition_top.stl`), with the outline of the middle,
+  between the middle and the top block: layers N−T−K+1 … N−T for K transition layers. With
+  `--transition-bottom-layers M` another one (`…_transition_bottom.stl`) over the bottom block.
+  The middle then covers the layers in between, and at least 1 is required (clear error
+  otherwise). Their heights end on layer boundaries, like the blocks'.
+- Settings of a transition: 0 top / 0 bottom layers (like the middle), the density
+  `--transition-density` (60 % by default), the pattern `--transition-pattern` (by default the
+  pattern of the middle, else the template's), the same `infill_direction` as the middle (turned
+  with `--plate-rotation`, so the grid stays continuous), and your `--3mf-setting` overrides.
+- A WARNING is printed if the transition density is not higher than the middle's, and a NOTE
+  gives the estimated gap for the middle and for the transition (Grid and the single-direction
+  patterns).
+- With no central modifier (`--central-modifier no`, or `auto` on a part with steps) there are
+  no transitions: they are cut out of the central modifier; the program says so.
+- The transition layers are **not** sectioned (they print the global direction, like the
+  middle). The density profile of the specimen is no longer uniform: state it in the thesis
+  (20 % in the bulk, 60 % in the K layers under the top).
+- Not verified in Bambu Studio or in a print: that the transition keeps the first block layer
+  from sagging, and how Bambu handles the two modifiers that touch on a layer boundary. Check
+  in the preview that layers 46-48 (for the example) are denser and in the G-code that the
+  first layer of the top block rests on them.
 
 #### Number of walls
 

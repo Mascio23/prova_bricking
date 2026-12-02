@@ -84,18 +84,43 @@ def write_modifier_stls(result: SectioningResult, out_dir: Path, z_min: float,
     return files
 
 
-def write_central_stl(files, out_dir: Path, shells, prefix: str = "modifier"):
-    """The modifier of the middle of the part: the union of the outlines of all the region
-    modifiers, between the bottom and the top block. Returns (name, outline, mesh)."""
+def central_outline(files):
+    """The outline of the middle of the part: the union of the outlines of the region
+    modifiers (the same for the central modifier and for the transitions)."""
     from .sectioning import clean_outline
 
     union = unary_union([fp for _, fp, _ in files])
     union = union.buffer(1e-4, join_style="mitre").buffer(-1e-4, join_style="mitre")
-    outline = clean_outline(union)
+    return clean_outline(union)
+
+
+def write_central_stl(files, out_dir: Path, shells, prefix: str = "modifier"):
+    """The modifier of the middle of the part, between the transitions (or between the blocks
+    when there are none). Returns (name, outline, mesh)."""
+    outline = central_outline(files)
     name = f"{prefix}_central.stl"
-    mesh = extrude(outline, shells.z_bottom, shells.z_top)
+    mesh = extrude(outline, shells.z_tbot, shells.z_ttop)
     mesh.export(out_dir / name)
     return name, outline, mesh
+
+
+def write_transition_stls(files, out_dir: Path, shells, prefix: str = "modifier"):
+    """The denser layers between the blocks and the middle: one modifier with the outline of
+    the middle under the top block and, if asked, one over the bottom block. Returns a list
+    of (name, outline, mesh, where) with where = "top" or "bottom"."""
+    outline = central_outline(files)
+    out = []
+    spans = []
+    if shells.transition_layers > 0:
+        spans.append(("top", shells.z_ttop, shells.z_top))
+    if shells.transition_bottom_layers > 0:
+        spans.append(("bottom", shells.z_bottom, shells.z_tbot))
+    for where, z0, z1 in spans:
+        name = f"{prefix}_transition_{where}.stl"
+        mesh = extrude(outline, z0, z1)
+        mesh.export(out_dir / name)
+        out.append((name, outline, mesh, where))
+    return out
 
 
 # --------------------------------------------------------------------------- #

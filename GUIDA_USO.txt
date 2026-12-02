@@ -271,7 +271,7 @@ SCHEDA 3 - PROGETTO BAMBU STUDIO
                       Campi: Bottom layers, Top layers, Layer height e First layer height
                       (vuoti = quelli del template), Central modifier,
                       Blocks as (infill: zone autonome; shells: layer solidi fatti da
-                      Bambu) e Walls of the blocks (1).
+                      Bambu), Walls of the blocks (1) e i campi Transition (ricetta 4.8).
   Altre impostazioni  Una per riga, nella forma CHIAVE=VALORE, applicate a tutti i
                       modifier. Esempio: top_shell_layers=7. Prevalgono sulle altre
                       opzioni. Le chiavi sono quelle di configurazione di Bambu Studio.
@@ -404,6 +404,28 @@ PATTERN DELL'INFILL SPARSO (scheda 3, campo Pattern)
        controllato con test; guarda l'anteprima (i layer da 4 a N-5 devono essere sparsi) e
        il G-code prima di stampare.
 
+4.8  DENSITA' BASSE: STRATI DI TRANSIZIONE SOTTO IL BLOCCO TOP
+     Il primo layer del blocco top (infill 100%) e' stampato sui vuoti dell'infill sparso, senza
+     flusso da bridge. La luce tra due righe della stessa direzione e' (2 x 0.407 / densita') -
+     0.45 mm per il Grid: 5.0 mm al 15%, 3.6 mm al 20%, 2.3 mm al 30%, 1.6 mm al 40%, 0.9 mm al
+     60%. Al 20% e' troppo larga e le righe possono cedere (una luce di circa 2 mm o meno e' una
+     regola empirica, non verificata). Alzare la densita' di tutto il centro cambia la variabile
+     del DOE: usa gli strati di transizione, cioe' pochi layer piu' densi solo sotto il blocco.
+     Scheda 3: "Transition layers (top)" = 3, "Transition density" = 60 (deve essere maggiore di
+     quella del centro), "Transition pattern" vuoto (= quello del centro), "Transition layers
+     (bottom)" = 0 (o lo stesso numero, per simmetria nello spessore). Da riga di comando:
+     --transition-layers 3 --transition-density 60 [--transition-bottom-layers M].
+     - La transizione non ha layer top/bottom, ha la densita' scelta, il pattern del centro e la
+       stessa direzione del centro (ruotata con la rotazione del pezzo). Non e' sezionata. Il
+       programma scrive layer e quote, un WARNING se la sua densita' non e' maggiore di quella
+       del centro, e la luce stimata del centro e della transizione.
+     - Deve restare almeno 1 layer per il centro (errore chiaro altrimenti). Senza modifier
+       centrale (pezzo con gradino, o "Central modifier: no") non ci sono transizioni.
+     - Dichiara in tesi la densita' non uniforme (per esempio 20% nel corpo e 60% nei 3 layer
+       sotto il top).
+     - NON VERIFICATO in Bambu Studio ne' in stampa: guarda nell'anteprima che quei layer siano
+       piu' densi, e nel G-code che il primo layer del blocco poggi su di essi.
+
 4.6  LASCIARE L'INFILL COME NEL TEMPLATE
      Togli la spunta a "Imposta l'infill sparso": i modifier ricevono solo la direzione.
      Attenzione: se il template usa Grid, l'alternanza sull'infill sparso non avra' effetto
@@ -500,6 +522,9 @@ NON VERIFICATO
     della rotazione e' coerente con il formato 3MF e con i sorgenti di Bambu Studio, ma
     non l'ho visto in Bambu Studio).
   - Pattern diversi da rectilinear e grid.
+  - Strati di transizione (ricetta 4.8): la formula della luce e' letta nel sorgente di Bambu
+    Studio e concorda con due G-code; che la transizione eviti il cedimento non e' stato visto
+    in stampa.
   - Modifier solo su top e bottom (ricetta 4.7): la logica viene dai sorgenti di Bambu
     Studio e i test simulano l'assegnazione dei layer, ma non e' ancora stato fatto lo slice.
   - L'interfaccia grafica su Windows (provata su Linux con display virtuale).
@@ -610,6 +635,10 @@ Opzioni principali:
   --wall-loops N          numero di pareti del provino (impostazione oggetto nel .3mf)
   --blocks-as infill|shells  zone di top/bottom autonome (predefinito) o layer solidi
   --block-wall-loops N    pareti attorno a ogni zona dei blocchi (predefinito 1)
+  --transition-layers N   N layer piu' densi sotto il blocco top (predefinito 0; ricetta 4.8)
+  --transition-density PCT   densita' degli strati di transizione (predefinito 60)
+  --transition-pattern NOME  pattern della transizione (predefinito: quello del centro)
+  --transition-bottom-layers M  M layer della stessa densita' sopra il blocco bottom
   --bottom-layers N       modifier solo sui primi N layer... (con --top-layers: il centro
   --top-layers N          ha un solo modifier senza layer top/bottom, l'infill sparso
                           resta continuo; ricetta 4.7)

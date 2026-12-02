@@ -529,3 +529,26 @@ tests/test_gui_smoke.py        prova della finestra (richiede tkinter e un displ
 tests/data/                    progetto di riferimento salvato da Bambu Studio
 examples/make_test_parts.py    pezzi di prova procedurali
 ```
+
+---
+
+## Aggiunte successive allo snapshot
+
+Questo snapshot non descrive la modalita' "modifier solo su top e bottom"
+(`--bottom-layers` / `--top-layers`). La documentazione aggiornata e' in
+[GUIDA_USO.txt](../GUIDA_USO.txt) (ricette 4.7 e 4.8) e in [README.md](../README.md).
+
+### Strati di transizione per le densita' basse
+
+Con un infill sparso al 20% grid la luce tra le righe e' circa 3,6 mm: il primo layer del
+blocco top (100%) e' stampato su quei vuoti e puo' cedere. `--transition-layers N` aggiunge
+N layer piu' densi (`--transition-density`, 60% di default) subito sotto il blocco top, con il
+pattern e la direzione del centro; `--transition-bottom-layers M` fa lo stesso sopra il blocco
+bottom. La luce tra le righe del Grid e' `2 x 0,407 / densita' - 0,45` mm (formula letta nel
+sorgente di Bambu Studio e confrontata con due G-code). Non verificato in stampa.
+
+```bash
+python section_infill.py pezzo.stl --out-dir output --export-3mf --template-3mf modello.3mf \
+    --bottom-layers 2 --top-layers 2 --infill-density 20 --infill-pattern grid \
+    --transition-layers 3 --transition-density 60
+```

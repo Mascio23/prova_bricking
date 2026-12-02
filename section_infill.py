@@ -16,11 +16,12 @@ from infill_sectioning.bambu3mf import (Volume, build_3mf, infill_settings, patt
                                         pattern_warning, placement, plate_fit_warning,
                                         read_template, write_3mf)
 from infill_sectioning.export import (build_report, write_central_stl, write_json,
-                                      write_modifier_stls, write_png)
+                                      write_modifier_stls, write_png, write_transition_stls)
 from infill_sectioning.footprint import extract_footprint, load_mesh
 from infill_sectioning.moments import polygon_moments, raster_moments
 from infill_sectioning.sectioning import section
-from infill_sectioning.shells import CENTRAL_SETTINGS, plan_shells, prismatic_deviation
+from infill_sectioning.shells import (CENTRAL_SETTINGS, extrusion_spacing, line_gap, plan_shells,
+                                      prismatic_deviation)
 
 
 def parse_args(argv=None):
@@ -138,6 +139,21 @@ def parse_args(argv=None):
                    help="walls around each zone of the top/bottom blocks (--blocks-as infill); "
                         "the number of walls of --wall-loops / the template applies to the "
                         "middle only (default 1)")
+    p.add_argument("--transition-layers", type=int, default=0, metavar="N",
+                   help="with --bottom-layers / --top-layers: N denser layers right under the "
+                        "top block (default 0 = none). The first layer of a block is printed "
+                        "over the gaps of the sparse infill: with a low density (20%% grid: "
+                        "3.6 mm between lines) they are too wide to bridge and the lines sag. "
+                        "The transition has no top/bottom layers and the direction of the "
+                        "middle, with --transition-density")
+    p.add_argument("--transition-density", type=float, default=None, metavar="PCT",
+                   help="sparse infill density [%%] of the transition layers (default 60)")
+    p.add_argument("--transition-pattern", default=None,
+                   help="sparse infill pattern of the transition layers (default: the one of "
+                        "the middle)")
+    p.add_argument("--transition-bottom-layers", type=int, default=0, metavar="M",
+                   help="M layers with the same density right over the bottom block, for "
+                        "symmetry in thickness (default 0)")
     p.add_argument("--no-stl", action="store_true", help="do not write modifier STLs")
     p.add_argument("--no-png", action="store_true", help="do not write the PNG previews")
     p.add_argument("--no-png-details", action="store_true",
@@ -170,9 +186,37 @@ def sparse_settings(args) -> dict:
     return out
 
 
+def transition_sparse(args, sparse) -> dict:
+    """Sparse infill density / pattern written into the transition modifiers: the density
+    asked for (60 % by default) and the pattern of the transition, else the one of the middle
+    (``sparse``), else the template's."""
+    density = 60.0 if args.transition_density is None else args.transition_density
+    out = infill_settings(density, args.transition_pattern or "rectilinear")
+    if args.transition_pattern is None:
+        if sparse.get("sparse_infill_pattern"):
+            out["sparse_infill_pattern"] = sparse["sparse_infill_pattern"]
+        else:
+            out.pop("sparse_infill_pattern")
+    return out
+
+
 def check_args(args):
     """Reject impossible parameter values before doing any work."""
     problems = []
+    wants_transition = (args.transition_layers or args.transition_bottom_layers
+                        or args.transition_density is not None
+                        or args.transition_pattern is not None)
+    if args.transition_layers < 0 or args.transition_bottom_layers < 0:
+        problems.append("--transition-layers and --transition-bottom-layers cannot be negative")
+    if args.transition_density is not None and not 0 < args.transition_density <= 100:
+        problems.append("--transition-density must be between 0 (excluded) and 100")
+    if wants_transition and not shell_mode(args):
+        problems.append("the --transition-* options only make sense with --bottom-layers and "
+                        "--top-layers")
+    elif (args.transition_density is not None or args.transition_pattern is not None) \
+            and not (args.transition_layers or args.transition_bottom_layers):
+        problems.append("--transition-density and --transition-pattern need "
+                        "--transition-layers or --transition-bottom-layers")
     if (args.bottom_layers is None) != (args.top_layers is None):
         problems.append("--bottom-layers and --top-layers go together: give both")
     for flag, value in (("--bottom-layers", args.bottom_layers), ("--top-layers", args.top_layers)):
@@ -268,7 +312,9 @@ def make_shell_plan(args, mesh, part, z_min, z_max, warnings):
     try:
         plan = plan_shells(z_min, z_max, args.bottom_layers, args.top_layers, lh, first,
                            central=args.central_modifier != "no", style=args.blocks_as,
-                           block_wall_loops=args.block_wall_loops)
+                           block_wall_loops=args.block_wall_loops,
+                           transition_layers=args.transition_layers,
+                           transition_bottom_layers=args.transition_bottom_layers)
     except ValueError as exc:
         raise SystemExit(f"error: {exc}")
     if plan.central:
@@ -286,6 +332,10 @@ def make_shell_plan(args, mesh, part, z_min, z_max, warnings):
                 f"footprint by up to {dev:.0%}): the central modifier has no top/bottom "
                 "layers, so horizontal surfaces inside the part (steps, closed pockets) get "
                 "no solid layers. Use --central-modifier auto or no")
+    if not plan.central and plan.has_transitions:
+        warnings.append("the transition layers are cut out of the central modifier: there is "
+                        "none (see above), so no transition is written")
+        plan.drop_transitions()
     if not plan.central and template is not None and plan.style == "shells":
         g = template.global_settings
         for side, n in (("top", plan.top_layers), ("bottom", plan.bottom_layers)):
@@ -302,11 +352,26 @@ def make_shell_plan(args, mesh, part, z_min, z_max, warnings):
     return plan
 
 
+def transition_spans(plan, wheres):
+    """[(layers [first, last] 1-based, z0, z1)] of the transitions, in the order of `wheres`."""
+    out = []
+    for where in wheres:
+        if where == "top":
+            n = plan.n_layers - plan.top_layers
+            out.append(([n - plan.transition_layers + 1, n], plan.z_ttop, plan.z_top))
+        else:
+            lo = plan.bottom_layers
+            out.append(([lo + 1, lo + plan.transition_bottom_layers], plan.z_bottom, plan.z_tbot))
+    return out
+
+
 def run(args) -> dict:
     check_args(args)
     if args.export_3mf:  # fail early on a typo
         try:
             sparse_settings(args)
+            if args.transition_layers or args.transition_bottom_layers:
+                transition_sparse(args, {})
         except ValueError as exc:
             raise SystemExit(f"error: {exc}")
     mesh, part, input_warnings = load_checked(args)
@@ -344,11 +409,15 @@ def run(args) -> dict:
 
     mod_files = None
     central = None
+    transitions = []
     if not args.no_stl or args.export_3mf:
         mod_files = write_modifier_stls(result, out, z_min, z_max, args.margin_xy,
                                         args.margin_z, prefix=f"{prefix}_modifier", shells=plan)
         if plan is not None and plan.central:
             central = write_central_stl(mod_files, out, plan, prefix=f"{prefix}_modifier")
+            if plan.has_transitions:
+                transitions = write_transition_stls(mod_files, out, plan,
+                                                    prefix=f"{prefix}_modifier")
 
     params = {
         "mode": args.mode, "max_area_mm2": args.max_area, "max_ar": args.max_ar,
@@ -369,6 +438,16 @@ def run(args) -> dict:
     if central:
         report["central_modifier"] = {"modifier_stl": central[0],
                                       "modifier_bbox": [round(v, 4) for v in central[1].bounds]}
+    if transitions:
+        sparse_t = transition_sparse(args, sparse_settings(args))
+        report["transition_modifiers"] = [
+            {"where": where, "modifier_stl": name, "layers": layers,
+             "z_mm": [round(z0, 4), round(z1, 4)]}
+            for (name, _, _, where), (layers, z0, z1) in zip(
+                transitions, transition_spans(plan, [t[3] for t in transitions]))]
+        report["parameters"]["transition"] = {
+            "density_pct": float(sparse_t["sparse_infill_density"].rstrip("%")),
+            "pattern": sparse_t.get("sparse_infill_pattern")}
     for entry, r in zip(report["regions"], result.regions):
         entry["plate_angle_deg"] = plate_angle(r.angle, args.plate_rotation)
     report["parameters"]["plate_rotation_deg"] = args.plate_rotation
@@ -385,7 +464,8 @@ def run(args) -> dict:
 
     if args.export_3mf:
         report["bambu_3mf"] = export_project(args, mesh, result, mod_files, out, prefix,
-                                             plan=plan, central=central)
+                                             plan=plan, central=central,
+                                             transitions=transitions)
         write_json(report, out / f"{prefix}_sections.json")
 
     if not args.no_png:
@@ -413,7 +493,8 @@ def parse_settings(items) -> dict:
     return settings
 
 
-def export_project(args, mesh, result, mod_files, out, prefix, plan=None, central=None) -> dict:
+def export_project(args, mesh, result, mod_files, out, prefix, plan=None, central=None,
+                   transitions=()) -> dict:
     try:
         sparse = sparse_settings(args)
         user = parse_settings(args.mod_settings)
@@ -423,6 +504,7 @@ def export_project(args, mesh, result, mod_files, out, prefix, plan=None, centra
     theta = args.plate_rotation
     mid_base = _template_number(template, "infill_direction", 45.0)
     mid_dir = plate_angle(mid_base, theta)  # infill of the middle, on the plate
+    trans_extra = None
     if plan is None:
         extra = {**sparse, **user}  # --3mf-setting wins
         block_extra, central_extra = extra, None
@@ -434,6 +516,10 @@ def export_project(args, mesh, result, mod_files, out, prefix, plan=None, centra
         turn = {"infill_direction": f"{mid_dir:g}"} if theta else {}
         block_extra = {**plan.settings_for_blocks(), **user}
         central_extra = {**CENTRAL_SETTINGS, **sparse, **turn, **user}
+        # transition layers: no top/bottom layers, the denser infill asked for, the same
+        # direction as the middle (so the grid is continuous through them)
+        trans_extra = ({**CENTRAL_SETTINGS, **transition_sparse(args, sparse), **turn, **user}
+                       if transitions else None)
         extra = block_extra
     part_name = args.model.with_suffix(".stl").name
     volumes = [Volume(part_name, mesh, "normal_part")]
@@ -442,6 +528,8 @@ def export_project(args, mesh, result, mod_files, out, prefix, plan=None, centra
         volumes.append(Volume(name, mmesh, "modifier_part", settings))
     if central is not None:
         volumes.append(Volume(central[0], central[2], "modifier_part", central_extra))
+    for name, _, tmesh, _where in transitions:
+        volumes.append(Volume(name, tmesh, "modifier_part", trans_extra))
     path = out / f"{prefix}.3mf"
     object_settings = {"wall_loops": str(args.wall_loops)} if args.wall_loops is not None else {}
     if plan is not None and theta:
@@ -470,6 +558,8 @@ def export_project(args, mesh, result, mod_files, out, prefix, plan=None, centra
     if plan is not None:
         print_shell_summary(plan, central_extra, central is not None,
                             bridge=has_sparse_below_top(central_extra, template, central is not None))
+        if transitions:
+            print_transition_summary(plan, central_extra, trans_extra, template, transitions)
         if central is None and sparse:
             print("WARNING: --infill-density / --infill-pattern are ignored: there is no "
                   "central modifier, the middle of the part keeps the template's sparse infill")
@@ -503,6 +593,8 @@ def export_project(args, mesh, result, mod_files, out, prefix, plan=None, centra
     if plan is not None:
         info["central_modifier_settings"] = central_extra
         info["middle_infill_direction_deg"] = mid_dir
+        if trans_extra:
+            info["transition_modifier_settings"] = trans_extra
     if object_settings:
         info["object_settings"] = object_settings
     return info
@@ -552,8 +644,10 @@ def print_shell_summary(plan, central_extra, has_central, bridge=True):
     if has_central:
         sparse = ", ".join(f"{k.replace('sparse_infill_', '')} {v}" for k, v in central_extra.items()
                            if k.startswith("sparse_infill_")) or "the template's sparse infill"
-        print(f"3mf: central modifier z {plan.z_bottom:.3f}..{plan.z_top:.3f} "
-              f"(layers {plan.bottom_layers + 1}-{n - plan.top_layers}) with 0 top / 0 bottom "
+        lo = plan.bottom_layers + plan.transition_bottom_layers + 1
+        hi = n - plan.top_layers - plan.transition_layers
+        print(f"3mf: central modifier z {plan.z_tbot:.3f}..{plan.z_ttop:.3f} "
+              f"(layers {lo}-{hi}) with 0 top / 0 bottom "
               f"layers and {sparse}: one region, the infill is continuous. Slice with the same "
               "layer height or the blocks will not match the layers")
     else:
@@ -564,13 +658,62 @@ def print_shell_summary(plan, central_extra, has_central, bridge=True):
               "bridge is generated over the sparse infill, so all the layers of the blocks "
               "alternate. The first block layer is printed over the gaps of the sparse infill "
               "without bridge flow or speed: the lower the density of the middle, the more "
-              "the lines can sag there")
+              "the lines can sag there"
+              + (" (here it rests on the denser transition layers)"
+                 if plan.transition_layers else " (see --transition-layers)"))
     elif bridge:
         print(f"NOTE: with a sparse infill under it, the first of the {plan.top_layers} top "
               "layers is an internal bridge: Bambu Studio picks its direction from the infill "
               "lines below and gives neighbouring bridges the same angle, so it does NOT "
               f"alternate ({plan.top_layers - 1} of the {plan.top_layers} top layers do). Use "
               "one top layer more if you need that many alternating ones")
+
+
+def _percent(value):
+    try:
+        return float(str(value).rstrip("%"))
+    except (TypeError, ValueError):
+        return None
+
+
+def print_transition_summary(plan, central_extra, trans_extra, template, transitions):
+    """What the transition layers are, and the gap between lines they are meant to close."""
+    lw = _template_number(template, "sparse_infill_line_width", 0.45)
+    tpl = template.global_settings if template else {}
+
+    def settings(extra):
+        pattern = extra.get("sparse_infill_pattern") or tpl.get("sparse_infill_pattern")
+        density = _percent(extra.get("sparse_infill_density") or tpl.get("sparse_infill_density"))
+        return pattern, density
+
+    pat_t, den_t = settings(trans_extra)
+    pat_c, den_c = settings(central_extra)
+    where = []
+    for (_n, _o, _m, w), (layers, z0, z1) in zip(transitions, transition_spans(
+            plan, [t[3] for t in transitions])):
+        where.append(f"{w} = layers {layers[0]}-{layers[1]} (z {z0:.3f}..{z1:.3f})")
+    print(f"3mf: transition layers, 0 top / 0 bottom layers, {den_t:g}% "
+          f"{pat_t or 'the template pattern'} and the direction of the middle: "
+          + "; ".join(where))
+    if den_t is not None and den_c is not None and den_t <= den_c:
+        print(f"WARNING: the transition density ({den_t:g}%) is not higher than the one of the "
+              f"middle ({den_c:g}%): the transition layers close no gap. Raise "
+              "--transition-density")
+    if plan.style == "shells":
+        print("NOTE: with --blocks-as shells the first block layer is an internal bridge: the "
+              "transition gives it the anchors, but its direction stays chosen by Bambu Studio")
+    gaps = []
+    for label, pat, den in (("middle", pat_c, den_c), ("transition", pat_t, den_t)):
+        g = line_gap(pat, den, lw, plan.layer_height) if den else None
+        if g:
+            gaps.append(f"{label} {den:g}% {pat}: {g[1]:.2f} mm "
+                        f"(lines every {g[0]:.2f} mm)")
+    if gaps:
+        print("NOTE: estimated gap between neighbouring lines of the sparse infill (multiline x "
+              f"spacing / density - line width, spacing {extrusion_spacing(lw, plan.layer_height):.3f}"
+              f" mm, from the Bambu Studio source): " + "; ".join(gaps) + ". The 100% lines of the "
+              "first block layer span this gap: aim at about 2 mm or less (rule of thumb, "
+              "not verified)")
 
 
 def main(argv=None) -> int:

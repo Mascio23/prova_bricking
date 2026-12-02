@@ -242,7 +242,7 @@ TAB 3 - BAMBU STUDIO PROJECT
                       recipe 5.7. Fields: Bottom layers, Top layers, Layer height and First
                       layer height (empty = those of the template), Central modifier,
                       Blocks as (infill: autonomous zones; shells: solid layers made by
-                      Bambu) and Walls of the blocks (1).
+                      Bambu), Walls of the blocks (1) and the Transition fields (recipe 5.8).
   Other modifier      One per line, in the form KEY=VALUE, applied to all modifiers.
   settings            Example: top_shell_layers=7. They override the other options. The
                       keys are Bambu Studio configuration keys.
@@ -378,6 +378,29 @@ SPARSE INFILL PATTERNS (tab 3, field Pattern)
        checked with tests; look at the preview (layers 4 to N-5 must be sparse) and at the
        G-code before printing.
 
+5.8  LOW DENSITIES: TRANSITION LAYERS UNDER THE TOP BLOCK
+     The first layer of the top block (100% infill) is printed over the gaps of the sparse
+     infill, with no bridge flow. The gap between two lines of one direction is
+     (2 x 0.407 / density) - 0.45 mm for Grid: 5.0 mm at 15%, 3.6 mm at 20%, 2.3 mm at 30%,
+     1.6 mm at 40%, 0.9 mm at 60%. At 20% it is too wide and the lines can sag (a gap of
+     about 2 mm or less is a rule of thumb, not verified). Raising the density of the whole
+     middle changes your DOE variable, so use transition layers: a few denser layers only under
+     the block. Tab 3: "Transition layers (top)" = 3, "Transition density" = 60 (must be higher
+     than the middle's), "Transition pattern" empty (= the middle's), "Transition layers
+     (bottom)" = 0 (or the same number, for symmetry in thickness). Command line:
+     --transition-layers 3 --transition-density 60 [--transition-bottom-layers M].
+     - The transition has no top/bottom layers, the density you chose, the pattern of the
+       middle and the same direction as the middle (turned with the rotation of the part).
+       It is not sectioned. The program prints the layers and heights, a WARNING if its density
+       is not higher than the middle's, and the estimated gap of the middle and of the
+       transition.
+     - There must be at least 1 layer left for the middle (clear error otherwise). With no
+       central modifier (part with a step, or "Central modifier: no") there are no transitions.
+     - Declare the non-uniform density in the thesis (for example 20% in the bulk and 60% in the
+       3 layers under the top).
+     - NOT VERIFIED in Bambu Studio or in a print: check in the preview that those layers are
+       denser, and in the G-code that the first layer of the block rests on them.
+
 5.6  LEAVING THE INFILL AS IN THE TEMPLATE
      Untick "Set the sparse infill": the modifiers receive only the direction.
      Warning: if the template uses Grid, the alternation on the sparse infill will have
@@ -479,6 +502,8 @@ NOT VERIFIED
     direction of the rotation is consistent with the 3MF format and with the Bambu Studio
     sources, but I have not seen it in Bambu Studio).
   - Patterns other than rectilinear and grid.
+  - Transition layers (recipe 5.8): the gap formula is read in the Bambu Studio source and
+    agrees with two G-codes; that the transition prevents the sagging was not seen in a print.
   - Modifiers only on the top and bottom layers (recipe 5.7): the logic comes from the
     Bambu Studio source and the tests simulate the layer assignment, but it has not been
     sliced yet.
@@ -593,6 +618,10 @@ Main options:
   --wall-loops N          number of walls of the specimen (object setting in the .3mf)
   --blocks-as infill|shells  top/bottom zones as autonomous zones (default) or solid layers
   --block-wall-loops N    walls around each zone of the blocks (default 1)
+  --transition-layers N   N denser layers under the top block (default 0; recipe 5.8)
+  --transition-density PCT   density of the transition layers (default 60)
+  --transition-pattern NAME  pattern of the transition layers (default: the middle's)
+  --transition-bottom-layers M  M layers of the same density over the bottom block
   --bottom-layers N       modifiers only on the first N layers... (with --top-layers: the
   --top-layers N          middle gets one modifier with no top/bottom layers, so the
                           sparse infill is continuous; recipe 5.7)

@@ -162,10 +162,12 @@ def test_tabs_scroll_when_they_are_taller_than_the_window(app):
     tab.canvas.yview_moveto(1.0)
     settle(app)
     assert tab.canvas.yview()[1] == pytest.approx(1.0)
-    # a tall window needs no bar
-    app.geometry("1260x1100")
+    # a short tab in a tall window needs no bar
+    app.notebook.select(0)
+    app.geometry("1260x900")
     settle(app)
-    assert not tab._bar_shown or tab.canvas.yview() == (0.0, 1.0)
+    short = app.nametowidget(app.notebook.select())
+    assert not short._bar_shown or short.canvas.yview() == (0.0, 1.0)
 
 
 def test_preview_and_log_can_be_resized(app):

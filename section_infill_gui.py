@@ -344,12 +344,26 @@ class App(tk.Tk):
                                               "\"Wall loops\" above applies to the middle")
         self.disable_when += [("use_shell_modifiers", self.style_entry),
                               ("use_shell_modifiers", self.blockwall_entry)]
+        self.tl_entry = self._row(t3, 18, "   Transition layers (top)", "transition_layers", 8,
+                                  hint="denser layers right under the top block, so its first "
+                                       "layer does not span the wide gaps of a low density "
+                                       "(20% grid: 3.6 mm). 0 = none")
+        self.td_entry = self._row(t3, 19, "   Transition density [%]", "transition_density", 8,
+                                  hint="must be higher than the density of the middle")
+        self.tp_entry = self._row(t3, 20, "   Transition pattern", "transition_pattern", 20,
+                                  values=[""] + pattern_names(),
+                                  hint="empty = the pattern of the middle")
+        self.tb_entry = self._row(t3, 21, "   Transition layers (bottom)",
+                                  "transition_bottom_layers", 8,
+                                  hint="same density over the bottom block (symmetry); 0 = none")
+        self.disable_when += [("use_shell_modifiers", w) for w in (
+            self.tl_entry, self.td_entry, self.tp_entry, self.tb_entry)]
         ttk.Label(t3, text="Other modifier settings, one per line (KEY=VALUE):"
-                  ).grid(row=18, column=0, columnspan=4, sticky="w", pady=(10, 2))
+                  ).grid(row=22, column=0, columnspan=4, sticky="w", pady=(10, 2))
         self.settings_text = tk.Text(t3, height=4, width=44)
-        self.settings_text.grid(row=19, column=0, columnspan=4, sticky="we")
+        self.settings_text.grid(row=23, column=0, columnspan=4, sticky="we")
         ttk.Label(t3, text="for example  top_shell_layers=7   (they override the other options)",
-                  foreground="#666").grid(row=20, column=0, columnspan=4, sticky="w")
+                  foreground="#666").grid(row=24, column=0, columnspan=4, sticky="w")
         self.bambu_widgets = [self.tpl_entry, self.density_entry, self.pattern_entry,
                               self.rot_entry, self.wall_entry, self.settings_text]
 
